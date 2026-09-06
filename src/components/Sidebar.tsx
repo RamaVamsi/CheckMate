@@ -1,5 +1,13 @@
-import { useState } from "react";
+import { ChangeEvent, useRef, useState } from "react";
 import { Collection } from "../types";
+import GithubLoginButton from "./GithubLoginButton";
+import { parseImportedFile } from "../utils/importCollection";
+
+interface GithubUser {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+}
 
 interface Props {
   collections: Collection[];
@@ -11,6 +19,10 @@ interface Props {
   onDeleteCollection: (collectionId: string) => void;
   onAddRequest: (collectionId: string) => void;
   onDeleteRequest: (collectionId: string, requestId: string) => void;
+  onImportCollection: (collection: Collection) => void;
+  githubUser: GithubUser | null;
+  onGithubLogin: (user: GithubUser, token: string) => void;
+  onGithubLogout: () => void;
 }
 
 const methodColor: Record<string, string> = {
@@ -33,9 +45,35 @@ export default function Sidebar({
   onDeleteCollection,
   onAddRequest,
   onDeleteRequest,
+  onImportCollection,
+  githubUser,
+  onGithubLogin,
+  onGithubLogout,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  function handleFileSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file later
+    if (!file) return;
+
+    setImportError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result ?? "");
+        const collection = parseImportedFile(file.name, text);
+        onImportCollection(collection);
+      } catch (err) {
+        setImportError(err instanceof Error ? err.message : String(err));
+      }
+    };
+    reader.onerror = () => setImportError("Couldn't read that file.");
+    reader.readAsText(file);
+  }
 
   function startRename(c: Collection) {
     setEditingId(c.id);
@@ -50,12 +88,32 @@ export default function Sidebar({
 
   return (
     <div className="sidebar">
+      <div className="sidebar-auth-row">
+        <GithubLoginButton user={githubUser} onLogin={onGithubLogin} onLogout={onGithubLogout} />
+      </div>
       <div className="sidebar-header">
         <span>Collections</span>
-        <button className="icon-btn" onClick={onAddCollection} title="New collection">
-          +
-        </button>
+        <div className="sidebar-header-actions">
+          <button
+            className="import-collection-btn"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import Postman / Bruno / JSON collection"
+          >
+            ⇪
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.bru"
+            style={{ display: "none" }}
+            onChange={handleFileSelected}
+          />
+          <button className="icon-btn" onClick={onAddCollection} title="New collection">
+            +
+          </button>
+        </div>
       </div>
+      {importError && <div className="import-error">{importError}</div>}
       <div className="sidebar-list">
         {collections.map((c) => (
           <div key={c.id} className="collection-block">

@@ -48,12 +48,41 @@ export interface HeaderRow {
   enabled: boolean;
 }
 
+// --- Authorization ---
+// A dedicated Auth tab, separate from Headers, so the user never has to
+// remember to type "Bearer " themselves or build a Basic-auth base64
+// string by hand — the app constructs the correct header automatically.
+export type AuthType = "none" | "bearer" | "basic" | "apiKey";
+
+export interface AuthConfig {
+  type: AuthType;
+  bearerToken: string;
+  basicUsername: string;
+  basicPassword: string;
+  apiKeyName: string;
+  apiKeyValue: string;
+  apiKeyLocation: "header" | "query";
+}
+
+export function createDefaultAuth(): AuthConfig {
+  return {
+    type: "none",
+    bearerToken: "",
+    basicUsername: "",
+    basicPassword: "",
+    apiKeyName: "",
+    apiKeyValue: "",
+    apiKeyLocation: "header",
+  };
+}
+
 export interface RequestConfig {
   id: string;
   name: string;
   method: HttpMethod;
   url: string;
   headers: HeaderRow[];
+  auth: AuthConfig;
   activePayloadType: PayloadType;
   // Content is kept per payload-type so switching types in the grid
   // never destroys what the user typed for another type.
@@ -96,10 +125,38 @@ export function createEmptyRequest(): RequestConfig {
     method: "GET",
     url: "https://jsonplaceholder.typicode.com/posts/1",
     headers: [{ id: crypto.randomUUID(), key: "", value: "", enabled: true }],
+    auth: createDefaultAuth(),
     activePayloadType: "none",
     payloadByType: {},
     insecureSkipVerify: false,
     proxyUrl: "",
     caCertPath: "",
+  };
+}
+
+// --- Environments ---
+// A named set of {{variable}} substitutions, e.g. an environment called
+// "Local" with baseUrl=http://localhost:3000, and "Prod" with
+// baseUrl=https://api.example.com. Whichever one is active gets substituted
+// into the URL, headers, body, and auth fields at send time — the raw
+// {{baseUrl}} text stays visible in the UI so it's obvious what's templated.
+export interface EnvVariable {
+  id: string;
+  key: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface Environment {
+  id: string;
+  name: string;
+  variables: EnvVariable[];
+}
+
+export function createEmptyEnvironment(name = "New Environment"): Environment {
+  return {
+    id: crypto.randomUUID(),
+    name,
+    variables: [{ id: crypto.randomUUID(), key: "baseUrl", value: "", enabled: true }],
   };
 }

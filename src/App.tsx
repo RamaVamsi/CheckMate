@@ -1,16 +1,23 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Sidebar from "./components/Sidebar";
 import RequestBar from "./components/RequestBar";
 import PayloadTypeGrid from "./components/PayloadTypeGrid";
 import PayloadEditor from "./components/PayloadEditor";
 import HeadersEditor from "./components/HeadersEditor";
+import AuthEditor from "./components/AuthEditor";
+import ParamsEditor from "./components/ParamsEditor";
 import AdvancedEditor from "./components/AdvancedEditor";
+import SaveToCollectionModal from "./components/SaveToCollectionModal";
+import EnvironmentModal from "./components/EnvironmentModal";
 import ResponseViewer from "./components/ResponseViewer";
+import { resolveTemplate, findUnresolvedVariables } from "./utils/templating";
 import {
   Collection,
   createEmptyCollection,
   createEmptyRequest,
+  createEmptyEnvironment,
+  Environment,
   PAYLOAD_TYPES,
   PayloadType,
   RequestConfig,
@@ -30,6 +37,17 @@ interface RustRequestPayload {
   caCertPath: string | null;
 }
 
+interface GithubUser {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+}
+
+type Theme = "dark" | "light";
+type BottomTab = "params" | "auth" | "headers" | "payload" | "advanced";
+
+const THEME_STORAGE_KEY = "checkmate-theme";
+
 export default function App() {
   const [collections, setCollections] = useState<Collection[]>([createEmptyCollection("My Collection")]);
   const [activeCollectionId, setActiveCollectionId] = useState(collections[0].id);
@@ -37,7 +55,24 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<ResponseData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [bottomTab, setBottomTab] = useState<"payload" | "headers" | "advanced">("payload");
+  const [bottomTab, setBottomTab] = useState<BottomTab>("payload");
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [githubUser, setGithubUser] = useState<GithubUser | null>(null);
+  const [githubToken, setGithubToken] = useState<string | null>(null);
+
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === "light" || saved === "dark" ? saved : "dark";
+  });
+
+  const [environments, setEnvironments] = useState<Environment[]>([]);
+  const [activeEnvironmentId, setActiveEnvironmentId] = useState<string | null>(null);
+  const [showEnvironmentModal, setShowEnvironmentModal] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
 
   const activeCollection = useMemo(
     () => collections.find((c) => c.id === activeCollectionId) ?? collections[0],
@@ -48,6 +83,10 @@ export default function App() {
       activeCollection?.requests.find((r) => r.id === activeRequestId) ??
       activeCollection?.requests[0],
     [activeCollection, activeRequestId]
+  );
+  const activeEnvironment = useMemo(
+    () => environments.find((e) => e.id === activeEnvironmentId) ?? null,
+    [environments, activeEnvironmentId]
   );
 
   function patchActive(patch: Partial<RequestConfig>) {
@@ -101,6 +140,12 @@ export default function App() {
     });
   }
 
+  function importCollection(collection: Collection) {
+    setCollections((prev) => [...prev, collection]);
+    setActiveCollectionId(collection.id);
+    if (collection.requests[0]) setActiveRequestId(collection.requests[0].id);
+  }
+
   // --- Request management ---
 
   function addRequest(collectionId: string) {
@@ -131,7 +176,23 @@ export default function App() {
     setActiveRequestId(requestId);
   }
 
+  // --- Environments ---
+
+  function addEnvironment() {
+    const e = createEmptyEnvironment();
+    setEnvironments((prev) => [...prev, e]);
+    setActiveEnvironmentId(e.id);
+  }
+
+  function deleteEnvironment(id: string) {
+    setEnvironments((prev) => prev.filter((e) => e.id !== id));
+    if (activeEnvironmentId === id) setActiveEnvironmentId(null);
+  }
+
   // --- Sending ---
+  // Auth tab settings and {{variables}} are resolved here, right before the
+  // request goes out — the UI keeps showing the raw {{var}} / auth fields
+  // so it's always clear what's templated vs literal.
 
   async function sendRequest() {
     if (!active) return;
@@ -140,11 +201,34 @@ export default function App() {
     setResponse(null);
 
     const def = PAYLOAD_TYPES.find((p) => p.id === active.activePayloadType)!;
-    const body = active.payloadByType[active.activePayloadType] ?? "";
+    const rawBody = active.payloadByType[active.activePayloadType] ?? "";
+    const body = active.activePayloadType === "none" ? "" : resolveTemplate(rawBody, activeEnvironment);
 
+    let resolvedUrl = resolveTemplate(active.url, activeEnvironment);
+
+    const auth = active.auth;
     const headers: [string, string][] = active.headers
       .filter((h) => h.enabled && h.key.trim())
-      .map((h) => [h.key.trim(), h.value]);
+      .filter((h) => auth.type === "none" || h.key.trim().toLowerCase() !== "authorization")
+      .map((h) => [resolveTemplate(h.key.trim(), activeEnvironment), resolveTemplate(h.value, activeEnvironment)]);
+
+    // Auth tab takes priority over any manually-typed Authorization header
+    // (only when a type other than "None" is selected there).
+    if (auth.type === "bearer" && auth.bearerToken.trim()) {
+      headers.push(["Authorization", `Bearer ${resolveTemplate(auth.bearerToken.trim(), activeEnvironment)}`]);
+    } else if (auth.type === "basic" && (auth.basicUsername || auth.basicPassword)) {
+      const user = resolveTemplate(auth.basicUsername, activeEnvironment);
+      const pass = resolveTemplate(auth.basicPassword, activeEnvironment);
+      headers.push(["Authorization", `Basic ${btoa(`${user}:${pass}`)}`]);
+    } else if (auth.type === "apiKey" && auth.apiKeyName.trim()) {
+      const key = resolveTemplate(auth.apiKeyName.trim(), activeEnvironment);
+      const value = resolveTemplate(auth.apiKeyValue, activeEnvironment);
+      if (auth.apiKeyLocation === "header") {
+        headers.push([key, value]);
+      } else {
+        resolvedUrl += (resolvedUrl.includes("?") ? "&" : "?") + `${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+      }
+    }
 
     // If the user hasn't explicitly set a Content-Type header, use the one
     // implied by the selected payload type in the grid.
@@ -154,12 +238,12 @@ export default function App() {
 
     const payload: RustRequestPayload = {
       method: active.method,
-      url: active.url,
+      url: resolvedUrl,
       headers,
-      body: active.activePayloadType === "none" ? "" : body,
+      body,
       contentType: def.contentType,
       insecureSkipVerify: active.insecureSkipVerify,
-      proxyUrl: active.proxyUrl.trim() || null,
+      proxyUrl: resolveTemplate(active.proxyUrl, activeEnvironment).trim() || null,
       caCertPath: active.caCertPath.trim() || null,
     };
 
@@ -178,6 +262,46 @@ export default function App() {
     setError(null);
   }
 
+  function saveActiveRequestToCollection(targetCollectionId: string, newCollectionName?: string) {
+    if (!active) return;
+    const copy: RequestConfig = {
+      ...active,
+      id: crypto.randomUUID(),
+      headers: active.headers.map((h) => ({ ...h, id: crypto.randomUUID() })),
+      payloadByType: { ...active.payloadByType },
+      auth: { ...active.auth },
+    };
+
+    if (targetCollectionId === "__new__" && newCollectionName) {
+      const newCollection: Collection = {
+        id: crypto.randomUUID(),
+        name: newCollectionName,
+        expanded: true,
+        requests: [copy],
+      };
+      setCollections((prev) => [...prev, newCollection]);
+    } else {
+      setCollections((prev) =>
+        prev.map((c) =>
+          c.id === targetCollectionId
+            ? { ...c, expanded: true, requests: [...c.requests, copy] }
+            : c
+        )
+      );
+    }
+    setShowSaveModal(false);
+  }
+
+  function handleGithubLogin(user: GithubUser, token: string) {
+    setGithubUser(user);
+    setGithubToken(token);
+  }
+
+  function handleGithubLogout() {
+    setGithubUser(null);
+    setGithubToken(null);
+  }
+
   if (!active || !activeCollection) {
     return null;
   }
@@ -187,6 +311,10 @@ export default function App() {
       (k) => (active.payloadByType[k] ?? "").trim().length > 0
     )
   );
+
+  const showUrlPreview = active.url.includes("{{");
+  const unresolvedVars = showUrlPreview ? findUnresolvedVariables(active.url, activeEnvironment) : [];
+  const resolvedPreviewUrl = showUrlPreview ? resolveTemplate(active.url, activeEnvironment) : "";
 
   return (
     <div className="app">
@@ -200,32 +328,83 @@ export default function App() {
         onDeleteCollection={deleteCollection}
         onAddRequest={addRequest}
         onDeleteRequest={deleteRequest}
+        onImportCollection={importCollection}
+        githubUser={githubUser}
+        onGithubLogin={handleGithubLogin}
+        onGithubLogout={handleGithubLogout}
       />
       <div className="main-panel">
+        <div className="top-bar">
+          <div className="env-selector-row">
+            <select
+              className="env-select"
+              value={activeEnvironmentId ?? ""}
+              onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
+            >
+              <option value="">No environment</option>
+              {environments.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
+            <button className="env-manage-btn" onClick={() => setShowEnvironmentModal(true)}>
+              Manage environments
+            </button>
+          </div>
+          <button
+            className="theme-toggle-btn"
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            title="Toggle light/dark theme"
+          >
+            {theme === "dark" ? "🌙 Dark" : "☀️ Light"}
+          </button>
+        </div>
+
         <input
           className="request-name-input"
           value={active.name}
           onChange={(e) => patchActive({ name: e.target.value })}
         />
-        <RequestBar
-          request={active}
-          loading={loading}
-          onChange={patchActive}
-          onSend={sendRequest}
-        />
+        <div className="request-bar-row">
+          <RequestBar
+            request={active}
+            loading={loading}
+            onChange={patchActive}
+            onSend={sendRequest}
+          />
+          <button className="save-to-collection-btn" onClick={() => setShowSaveModal(true)}>
+            Save in Collection
+          </button>
+        </div>
+
+        {showUrlPreview && (
+          <div className="url-preview">
+            Will send: <span className={unresolvedVars.length ? "unresolved" : "resolved"}>{resolvedPreviewUrl}</span>
+            {unresolvedVars.length > 0 && (
+              <> — no value set for: {unresolvedVars.map((v) => `{{${v}}}`).join(", ")}</>
+            )}
+          </div>
+        )}
 
         <div className="bottom-tabs">
-          <button
-            className={bottomTab === "payload" ? "active" : ""}
-            onClick={() => setBottomTab("payload")}
-          >
-            Payload
+          <button className={bottomTab === "params" ? "active" : ""} onClick={() => setBottomTab("params")}>
+            Params
+          </button>
+          <button className={bottomTab === "auth" ? "active" : ""} onClick={() => setBottomTab("auth")}>
+            Auth{active.auth.type !== "none" ? " •" : ""}
           </button>
           <button
             className={bottomTab === "headers" ? "active" : ""}
             onClick={() => setBottomTab("headers")}
           >
             Headers ({active.headers.filter((h) => h.enabled && h.key).length})
+          </button>
+          <button
+            className={bottomTab === "payload" ? "active" : ""}
+            onClick={() => setBottomTab("payload")}
+          >
+            Body
           </button>
           <button
             className={bottomTab === "advanced" ? "active" : ""}
@@ -237,8 +416,23 @@ export default function App() {
 
         <div className="editor-response-split">
           <div className="editor-pane">
+            {bottomTab === "params" && (
+              <ParamsEditor url={active.url} onUrlChange={(url) => patchActive({ url })} />
+            )}
+            {bottomTab === "auth" && <AuthEditor request={active} onChange={patchActive} />}
+            {bottomTab === "headers" && (
+              <HeadersEditor
+                headers={active.headers}
+                onChange={(headers) => patchActive({ headers })}
+              />
+            )}
             {bottomTab === "payload" && (
               <>
+                <div className="payload-tab-hint">
+                  This is the request <strong>body</strong> — data sent inside the request.
+                  Sending a token? Use the <strong>Auth</strong> tab. Sending data in the URL?
+                  Use the <strong>Params</strong> tab.
+                </div>
                 <PayloadTypeGrid
                   active={active.activePayloadType}
                   filled={filledTypes}
@@ -251,12 +445,6 @@ export default function App() {
                 />
               </>
             )}
-            {bottomTab === "headers" && (
-              <HeadersEditor
-                headers={active.headers}
-                onChange={(headers) => patchActive({ headers })}
-              />
-            )}
             {bottomTab === "advanced" && (
               <AdvancedEditor request={active} onChange={patchActive} />
             )}
@@ -266,6 +454,27 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {showSaveModal && (
+        <SaveToCollectionModal
+          collections={collections}
+          requestName={active.name}
+          onCancel={() => setShowSaveModal(false)}
+          onConfirm={saveActiveRequestToCollection}
+        />
+      )}
+
+      {showEnvironmentModal && (
+        <EnvironmentModal
+          environments={environments}
+          activeId={activeEnvironmentId}
+          onClose={() => setShowEnvironmentModal(false)}
+          onChange={setEnvironments}
+          onAddEnvironment={addEnvironment}
+          onDeleteEnvironment={deleteEnvironment}
+          onSelectActive={setActiveEnvironmentId}
+        />
+      )}
     </div>
   );
 }
