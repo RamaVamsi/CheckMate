@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Collection } from "../types";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 interface Props {
   collections: Collection[];
@@ -35,28 +36,22 @@ export default function SaveToCollectionModal({
         <div className="modal-title">Save "{requestName}" to a collection</div>
 
         <div className="modal-collection-list">
-          {collections.map((c) => (
-            <label key={c.id} className="modal-radio-row">
-              <input
-                type="radio"
-                name="target-collection"
-                checked={selected === c.id}
-                onChange={() => setSelected(c.id)}
-              />
-              <span>{c.name}</span>
-              <span className="modal-request-count">{c.requests.length}</span>
-            </label>
-          ))}
-
-          <label className="modal-radio-row">
-            <input
-              type="radio"
-              name="target-collection"
-              checked={selected === NEW_COLLECTION_VALUE}
-              onChange={() => setSelected(NEW_COLLECTION_VALUE)}
-            />
-            <span>Create new collection</span>
+          <label className="auth-label" htmlFor="save-target-collection">
+            Collection
           </label>
+          <Select value={selected} onValueChange={setSelected}>
+            <SelectTrigger id="save-target-collection">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {collections.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name} ({c.requests.length})
+                </SelectItem>
+              ))}
+              <SelectItem value={NEW_COLLECTION_VALUE}>Create new collection</SelectItem>
+            </SelectContent>
+          </Select>
 
           {selected === NEW_COLLECTION_VALUE && (
             <input

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Sidebar from "./components/Sidebar";
+import SignInPage from "./components/SignInPage";
 import RequestBar from "./components/RequestBar";
 import PayloadTypeGrid from "./components/PayloadTypeGrid";
 import PayloadEditor from "./components/PayloadEditor";
@@ -10,8 +11,16 @@ import ParamsEditor from "./components/ParamsEditor";
 import AdvancedEditor from "./components/AdvancedEditor";
 import SaveToCollectionModal from "./components/SaveToCollectionModal";
 import EnvironmentModal from "./components/EnvironmentModal";
+import SyncModal from "./components/SyncModal";
 import ResponseViewer from "./components/ResponseViewer";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { resolveTemplate, findUnresolvedVariables } from "./utils/templating";
+import {
+  pushCollectionsToFolder,
+  pullCollectionsFromFolder,
+  DEFAULT_SYNC_SUBFOLDER,
+} from "./utils/folderSync";
 import {
   Collection,
   createEmptyCollection,
@@ -47,6 +56,10 @@ type Theme = "dark" | "light";
 type BottomTab = "params" | "auth" | "headers" | "payload" | "advanced";
 
 const THEME_STORAGE_KEY = "checkmate-theme";
+const SYNC_FOLDER_KEY = "checkmate-sync-folder";
+const SYNC_SUBFOLDER_KEY = "checkmate-sync-subfolder";
+const SYNC_AUTOLOAD_KEY = "checkmate-sync-autoload";
+const SYNC_LAST_SYNCED_KEY = "checkmate-sync-last-synced";
 
 export default function App() {
   const [collections, setCollections] = useState<Collection[]>([createEmptyCollection("My Collection")]);
@@ -59,6 +72,11 @@ export default function App() {
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [githubUser, setGithubUser] = useState<GithubUser | null>(null);
   const [githubToken, setGithubToken] = useState<string | null>(null);
+  // Shown once on launch. Signing in or clicking "Skip this time" both
+  // dismiss it for the rest of this session — it isn't persisted, so it's
+  // shown again the next time the app is opened, same as the GitHub session
+  // itself (which also isn't persisted).
+  const [showSignIn, setShowSignIn] = useState(true);
 
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -68,6 +86,41 @@ export default function App() {
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [activeEnvironmentId, setActiveEnvironmentId] = useState<string | null>(null);
   const [showEnvironmentModal, setShowEnvironmentModal] = useState(false);
+
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [syncFolder, setSyncFolder] = useState<string | null>(() =>
+    localStorage.getItem(SYNC_FOLDER_KEY)
+  );
+  // The named subfolder CheckMate creates inside `syncFolder` — keeps its
+  // sync file differentiated from anything else already living in that
+  // OneDrive/Dropbox/etc. folder, and the user can rename it freely.
+  const [syncSubfolder, setSyncSubfolder] = useState<string>(
+    () => localStorage.getItem(SYNC_SUBFOLDER_KEY) || DEFAULT_SYNC_SUBFOLDER
+  );
+  const [syncAutoLoad, setSyncAutoLoad] = useState<boolean>(
+    () => localStorage.getItem(SYNC_AUTOLOAD_KEY) === "true"
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() =>
+    localStorage.getItem(SYNC_LAST_SYNCED_KEY)
+  );
+
+  // On first mount only: if a sync folder is configured and auto-load is on,
+  // pull collections from it before the user does anything else.
+  useEffect(() => {
+    if (!syncFolder || !syncAutoLoad) return;
+    pullCollectionsFromFolder(syncFolder, syncSubfolder)
+      .then((loaded) => {
+        if (loaded && loaded.length) {
+          setCollections(loaded);
+          setActiveCollectionId(loaded[0].id);
+          setActiveRequestId(loaded[0].requests[0]?.id ?? "");
+        }
+      })
+      .catch(() => {
+        /* silent on startup — the Sync modal surfaces errors on manual use */
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -295,11 +348,59 @@ export default function App() {
   function handleGithubLogin(user: GithubUser, token: string) {
     setGithubUser(user);
     setGithubToken(token);
+    setShowSignIn(false);
   }
 
   function handleGithubLogout() {
     setGithubUser(null);
     setGithubToken(null);
+  }
+
+  function handleSkipSignIn() {
+    setShowSignIn(false);
+  }
+
+  function chooseSyncFolder(folder: string) {
+    setSyncFolder(folder);
+    localStorage.setItem(SYNC_FOLDER_KEY, folder);
+  }
+
+  function changeSyncSubfolder(subfolder: string) {
+    setSyncSubfolder(subfolder);
+    localStorage.setItem(SYNC_SUBFOLDER_KEY, subfolder);
+  }
+
+  function toggleSyncAutoLoad(enabled: boolean) {
+    setSyncAutoLoad(enabled);
+    localStorage.setItem(SYNC_AUTOLOAD_KEY, String(enabled));
+  }
+
+  function markSynced() {
+    const now = new Date().toISOString();
+    setLastSyncedAt(now);
+    localStorage.setItem(SYNC_LAST_SYNCED_KEY, now);
+  }
+
+  async function pushToSyncFolder() {
+    if (!syncFolder) return;
+    await pushCollectionsToFolder(syncFolder, collections, syncSubfolder);
+    markSynced();
+  }
+
+  async function pullFromSyncFolder() {
+    if (!syncFolder) return;
+    const loaded = await pullCollectionsFromFolder(syncFolder, syncSubfolder);
+    if (!loaded || loaded.length === 0) {
+      throw new Error("No synced collections found in that folder yet — try 'Save to folder' first.");
+    }
+    setCollections(loaded);
+    setActiveCollectionId(loaded[0].id);
+    setActiveRequestId(loaded[0].requests[0]?.id ?? "");
+    markSynced();
+  }
+
+  if (showSignIn) {
+    return <SignInPage onLogin={handleGithubLogin} onSkip={handleSkipSignIn} />;
   }
 
   if (!active || !activeCollection) {
@@ -336,29 +437,38 @@ export default function App() {
       <div className="main-panel">
         <div className="top-bar">
           <div className="env-selector-row">
-            <select
-              className="env-select"
-              value={activeEnvironmentId ?? ""}
-              onChange={(e) => setActiveEnvironmentId(e.target.value || null)}
+            <Select
+              value={activeEnvironmentId ?? "__none__"}
+              onValueChange={(v) => setActiveEnvironmentId(v === "__none__" ? null : v)}
             >
-              <option value="">No environment</option>
-              {environments.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="env-select !w-[200px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">No environment</SelectItem>
+                {environments.map((e) => (
+                  <SelectItem key={e.id} value={e.id}>
+                    {e.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <button className="env-manage-btn" onClick={() => setShowEnvironmentModal(true)}>
               Manage environments
             </button>
           </div>
-          <button
-            className="theme-toggle-btn"
-            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            title="Toggle light/dark theme"
-          >
-            {theme === "dark" ? "🌙 Dark" : "☀️ Light"}
-          </button>
+          <div className="top-bar-right">
+            <button className="env-manage-btn" onClick={() => setShowSyncModal(true)}>
+              {syncFolder ? "Sync" : "Set up sync"}
+            </button>
+            <button
+              className="theme-toggle-btn"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              title="Toggle light/dark theme"
+            >
+              {theme === "dark" ? "🌙 Dark" : "☀️ Light"}
+            </button>
+          </div>
         </div>
 
         <input
@@ -387,32 +497,17 @@ export default function App() {
           </div>
         )}
 
-        <div className="bottom-tabs">
-          <button className={bottomTab === "params" ? "active" : ""} onClick={() => setBottomTab("params")}>
-            Params
-          </button>
-          <button className={bottomTab === "auth" ? "active" : ""} onClick={() => setBottomTab("auth")}>
-            Auth{active.auth.type !== "none" ? " •" : ""}
-          </button>
-          <button
-            className={bottomTab === "headers" ? "active" : ""}
-            onClick={() => setBottomTab("headers")}
-          >
-            Headers ({active.headers.filter((h) => h.enabled && h.key).length})
-          </button>
-          <button
-            className={bottomTab === "payload" ? "active" : ""}
-            onClick={() => setBottomTab("payload")}
-          >
-            Body
-          </button>
-          <button
-            className={bottomTab === "advanced" ? "active" : ""}
-            onClick={() => setBottomTab("advanced")}
-          >
-            Advanced
-          </button>
-        </div>
+        <Tabs value={bottomTab} onValueChange={(v) => setBottomTab(v as BottomTab)} className="bottom-tabs-wrap">
+          <TabsList className="bottom-tabs">
+            <TabsTrigger value="params">Params</TabsTrigger>
+            <TabsTrigger value="auth">Auth{active.auth.type !== "none" ? " •" : ""}</TabsTrigger>
+            <TabsTrigger value="headers">
+              Headers ({active.headers.filter((h) => h.enabled && h.key).length})
+            </TabsTrigger>
+            <TabsTrigger value="payload">Body</TabsTrigger>
+            <TabsTrigger value="advanced">Advanced</TabsTrigger>
+          </TabsList>
+        </Tabs>
 
         <div className="editor-response-split">
           <div className="editor-pane">
@@ -473,6 +568,21 @@ export default function App() {
           onAddEnvironment={addEnvironment}
           onDeleteEnvironment={deleteEnvironment}
           onSelectActive={setActiveEnvironmentId}
+        />
+      )}
+
+      {showSyncModal && (
+        <SyncModal
+          folder={syncFolder}
+          subfolder={syncSubfolder}
+          autoLoadOnStart={syncAutoLoad}
+          lastSyncedAt={lastSyncedAt}
+          onClose={() => setShowSyncModal(false)}
+          onChooseFolder={chooseSyncFolder}
+          onSubfolderChange={changeSyncSubfolder}
+          onToggleAutoLoad={toggleSyncAutoLoad}
+          onPush={pushToSyncFolder}
+          onPull={pullFromSyncFolder}
         />
       )}
     </div>

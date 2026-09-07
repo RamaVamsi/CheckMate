@@ -1,4 +1,8 @@
+import { useState } from "react";
 import { HttpMethod, RequestConfig } from "../types";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import BorderBeamField from "./ui/border-beam-field";
+import ThinkingLoader from "./ui/thinking-loader";
 
 const METHODS: HttpMethod[] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
@@ -10,30 +14,43 @@ interface Props {
 }
 
 export default function RequestBar({ request, loading, onChange, onSend }: Props) {
+  const [urlFocused, setUrlFocused] = useState(false);
+
   return (
     <div className="request-bar">
-      <select
-        className="method-select"
-        value={request.method}
-        onChange={(e) => onChange({ method: e.target.value as HttpMethod })}
-      >
-        {METHODS.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-      </select>
-      <input
-        className="url-input"
-        placeholder="https://api.example.com/endpoint"
-        value={request.url}
-        onChange={(e) => onChange({ url: e.target.value })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") onSend();
-        }}
-      />
+      <Select value={request.method} onValueChange={(value) => onChange({ method: value as HttpMethod })}>
+        <SelectTrigger className="method-select !w-[110px] shrink-0">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {METHODS.map((m) => (
+            <SelectItem key={m} value={m}>
+              {m}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {/* Animated beam plays while the URL field is focused or a request is
+          in flight — feedback, not permanent decoration. */}
+      <div className="url-input-wrap">
+        <BorderBeamField active={urlFocused || loading} size="line" colorVariant="mono">
+          <input
+            className="url-input"
+            placeholder="https://api.example.com/endpoint"
+            value={request.url}
+            onFocus={() => setUrlFocused(true)}
+            onBlur={() => setUrlFocused(false)}
+            onChange={(e) => onChange({ url: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onSend();
+            }}
+          />
+        </BorderBeamField>
+      </div>
+
       <button className="send-btn" onClick={onSend} disabled={loading || !request.url}>
-        {loading ? "Sending…" : "Send"}
+        {loading ? <ThinkingLoader state="working" size={20} label="Sending…" /> : "Send"}
       </button>
     </div>
   );

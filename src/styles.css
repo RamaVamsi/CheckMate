@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 * {
   box-sizing: border-box;
 }
@@ -82,7 +86,6 @@ body {
 }
 .github-login-btn {
   width: 100%;
-  background: #24292e;
   color: var(--text-strong);
   border: 1px solid #444d56;
   border-radius: 6px;
@@ -90,8 +93,15 @@ body {
   font-weight: 600;
   cursor: pointer;
 }
-.github-login-btn:hover {
-  background: #2f363d;
+
+[data-theme="dark"] .github-login-btn {
+  background: #2A2B2E;
+}
+[data-theme="light"] .github-login-btn {
+  background: #ffffff;
+}
+.light-theme .github-login-btn:hover {
+  background: #5e88b3;
 }
 .github-login-btn:disabled {
   opacity: 0.6;
@@ -141,18 +151,108 @@ body {
   color: var(--accent);
   margin-bottom: 8px;
 }
+
 .github-error-toast {
   position: fixed;
   bottom: 20px;
   left: 20px;
+
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+
+  width: 320px;
+  max-width: calc(100vw - 40px);
+
   background: var(--danger-bg);
   border: 1px solid var(--danger);
   color: var(--danger-text);
-  padding: 10px 14px;
+
+  padding: 10px 12px;
   border-radius: 6px;
   font-size: 12.5px;
-  max-width: 320px;
+
   z-index: 200;
+  box-sizing: border-box;
+}
+
+.github-error-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.github-error-close {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 24px;
+  height: 24px;
+
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+
+  background: transparent;
+  color: var(--danger-text);
+  cursor: pointer;
+}
+
+.github-error-close:hover {
+  background: var(--danger);
+  color: white;
+}
+
+
+/* Sign-in landing page */
+.signin-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg-app);
+}
+.signin-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 320px;
+  max-width: 90vw;
+  text-align: center;
+}
+.signin-logo {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-bottom: 8px;
+  letter-spacing: -0.02em;
+}
+.signin-subtitle {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 28px;
+}
+.signin-github-btn-wrap {
+  width: 100%;
+}
+.signin-github-btn-wrap .github-login-btn {
+  padding: 10px 16px;
+  font-size: 14px;
+}
+.signin-skip-link {
+  margin-top: 18px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.signin-skip-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
 }
 
 /* Theme toggle */
@@ -504,6 +604,11 @@ body {
   justify-content: space-between;
   padding: 10px 16px 0;
 }
+.top-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .payload-tab-hint {
   color: var(--text-faint);
   font-size: 12px;
@@ -539,8 +644,13 @@ body {
   padding: 6px 8px;
   font-weight: 700;
 }
+.url-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
 .url-input {
   flex: 1;
+  width: 100%;
   background: var(--bg-input);
   color: var(--text-strong);
   border: 1px solid var(--border);
@@ -751,6 +861,79 @@ body {
   color: var(--accent);
 }
 
+/* Sync modal */
+.sync-modal-card {
+  width: 460px;
+}
+.sync-explainer {
+  color: var(--text-faint);
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+.sync-explainer code {
+  background: var(--bg-input);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.sync-folder-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.sync-folder-path {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.sync-hint {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin: 6px 0 14px;
+}
+.sync-hint code {
+  background: var(--bg-input);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.sync-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sync-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.sync-autoload-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+  cursor: pointer;
+}
+.sync-message {
+  font-size: 12.5px;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.sync-last-synced {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-bottom: 12px;
+}
+.sync-warning {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  line-height: 1.5;
+  background: var(--bg-input);
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -807,7 +990,6 @@ body {
   border-radius: 4px;
   padding: 7px 10px;
   color: var(--text-strong);
-  margin-left: 26px;
 }
 .modal-actions {
   display: flex;
@@ -839,7 +1021,16 @@ body {
   gap: 16px;
   font-weight: 600;
   margin-bottom: 8px;
+  padding:20px;
 }
+
+.response-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .clear-response-btn {
   margin-left: auto;
   background: var(--bg-input);
